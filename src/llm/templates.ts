@@ -273,8 +273,10 @@ export const README_WRITER_RULES = {
     '不要没有截图就发布（至少 1 张，UI类至少2张）',
     '安装步骤不要遗漏前置条件（列出环境和版本要求）',
     '工具类项目不要缺少 Demo 链接（用户需克隆才能体验）',
-    '徽章不要超过 10 个（视觉杂乱，精选最重要的 3-8 个）',
+    '徽章不要超过 8 个（视觉杂乱，精选最重要的 3-8 个）',
   ],
   disclaimer: `> 🤖 本文档由 AI 辅助生成，内容仅供参考，请以实际代码为准。
 > 如发现文档与代码不符，欢迎提交 Issue 或 PR 帮助我们改进。`,
+  disclaimerEn: `> 🤖 This document was generated with AI assistance and is for reference only. The code is the source of truth.
+> If you find any mismatch, issues and PRs are welcome.`,
 };

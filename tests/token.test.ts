@@ -54,6 +54,11 @@ describe('estimateTokens', () => {
     expect(result).toBe(2); // CHINESE_CHAR_WEIGHT = 1.5, rounded = 2
   });
 
+  it('should count CJK Extension C–H characters with Chinese weight', () => {
+    expect(estimateTokens(String.fromCodePoint(0x2a700))).toBe(2);
+    expect(estimateTokens(String.fromCodePoint(0x30000))).toBe(2);
+  });
+
   it('should count uppercase English letters with English weight', () => {
     const upper = estimateTokens('ABC');
     const lower = estimateTokens('abc');

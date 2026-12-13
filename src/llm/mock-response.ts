@@ -8,7 +8,7 @@ export const MOCK_RESPONSE = `# 项目名称
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![License](https://img.shields.io/badge/license-GPL%20v3-green)
-![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
+![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)
 ![TypeScript](https://img.shields.io/badge/typescript-%5E5.0-blue)
 
 [文档](https://github.com/example/docweaver) | [NPM](https://www.npmjs.com/package/docweaver) | [问题反馈](https://github.com/example/docweaver/issues)
@@ -17,7 +17,7 @@ export const MOCK_RESPONSE = `# 项目名称
 
 ---
 
-<!-- DOCWEAVER_BLOCK_START:project-intro -->
+<!-- DOCWEAVER_BLOCK_START:intro -->
 <!-- DOCWEAVER-AUTO-GENERATED: 项目简介 -->
 ## 项目简介
 
@@ -31,12 +31,12 @@ DocWeaver 是一款面向开发者的 AI-Native 代码库文档自动化工具�
 - **🤖 AI 驱动生成**：基于 LLM 自动分析代码库，生成结构化 README
 - **🔒 隐私保护**：内置安全防火墙，自动脱敏 API Key、密码等敏感信息
 - **🔄 增量更新**：支持 update 命令，保留人工修改内容不被覆盖
-- **📝 多语言支持**：识别 Node.js / Go / Rust / Python / Java 等项目类型
+- **📝 多语言支持**：识别 Node.js / Go / Rust / Python / Java / PHP / Dart 等项目类型
 - **🏷️ 智能标记**：区块指纹 + 双重锁死机制，确保文档同步安全
-- **⚡ 轻量快速**：纯正则解析，无重型依赖，安装包 < 15MB
+- **⚡ 轻量快速**：纯正则解析，无重型依赖，二进制文件自动跳过
 <!-- DOCWEAVER-END -->
 
-<!-- DOCWEAVER_BLOCK_START:screenshot -->
+<!-- DOCWEAVER_BLOCK_START:screenshots -->
 <!-- DOCWEAVER-AUTO-GENERATED: 截图/GIF -->
 ## 截图
 
@@ -51,7 +51,7 @@ DocWeaver 是一款面向开发者的 AI-Native 代码库文档自动化工具�
 
 ### 前置条件
 
-- **Node.js** >= 18.0.0
+- **Node.js** >= 20.0.0
 - **npm** >= 9.0.0
 
 ### 安装
@@ -80,7 +80,7 @@ docweaver update
 docweaver diff
 
 # 配置 API
-docweaver config --set-key sk-xxx --set-model deepseek-chat
+docweaver config --set-key sk-xxx --set-model deepseek-chat --set-base-url https://api.deepseek.com/v1
 \`\`\`
 <!-- DOCWEAVER-END -->
 
@@ -94,7 +94,7 @@ docweaver config --set-key sk-xxx --set-model deepseek-chat
 | Commander.js | CLI 命令框架 |
 | OpenAI SDK | LLM 调用抽象层 |
 | tsup | 打包工具（ESM/CJS/DTS） |
-| Jest | 单元测试（覆盖率 > 85%） |
+| Jest | 单元测试 + 覆盖率 |
 | Ora | 终端加载动画 |
 <!-- DOCWEAVER-END -->
 
@@ -104,12 +104,14 @@ docweaver config --set-key sk-xxx --set-model deepseek-chat
 
 \`\`\`
 src/
-├── cli/          # CLI 命令层 (init/update/diff/config)
-├── core/         # 核心引擎 (scanner/parser/generator/merger/differ)
-├── llm/          # AI 抽象层 (client/prompt/templates)
+├── cli/          # CLI 命令层 (init/update/diff/config/runner)
+├── core/         # 核心引擎 (pipeline/scanner/parser/generator/merger/differ)
+├── llm/          # AI 抽象层 (client/prompt/templates/mock-response)
 ├── security/     # 安全防火墙 (blacklist/redactor)
 ├── types/        # 核心数据契约 (context.ts)
-└── utils/        # 工具函数 (token/truncate)
+├── utils/        # 工具函数 (token/truncate/config/output/files/language/markdown/env)
+├── config.ts     # 全局常量
+└── index.ts      # 入口
 \`\`\`
 
 **核心流程：**

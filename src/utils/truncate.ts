@@ -1,39 +1,69 @@
 import { ScanFileItem } from '../types/context';
 import { estimateTokens } from './token';
 
+const ENTRY_BASENAME =
+  /^(?:index|main|app|server|__init__|lib|mod|program|application|bootstrap|cli)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|kt|kts|java|c|cc|cpp|cxx|cs|rb|php|swift|dart|scala|lua|vue|svelte|ex|exs)$/;
+
+const CONFIG_BASENAMES = new Set([
+  '.env.example',
+  '.gitignore',
+  '.ignore',
+  '.node-version',
+  '.nvmrc',
+  '.python-version',
+  '.tool-versions',
+  'build.gradle',
+  'build.gradle.kts',
+  'cargo.toml',
+  'composer.json',
+  'docker-compose.yaml',
+  'docker-compose.yml',
+  'dockerfile',
+  'environment.yaml',
+  'environment.yml',
+  'go.mod',
+  'gradle.properties',
+  'makefile',
+  'package.json',
+  'pipfile',
+  'pom.xml',
+  'pubspec.yaml',
+  'pyproject.toml',
+  'requirements.txt',
+  'setup.cfg',
+  'setup.py',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'tsconfig.json',
+]);
+
 function classifyPriority(file: ScanFileItem): number {
   const p = file.path;
-  const basename = p.split('/').pop() || '';
+  const lowerPath = p.toLowerCase();
+  const basename = lowerPath.split('/').pop() || '';
 
   // P1: Entry files
-  if (/^(index|main|app|server|__init__)\.(ts|tsx|js|jsx|py|go|rs|java)$/.test(basename)) {
+  if (ENTRY_BASENAME.test(basename)) {
     return 1;
   }
 
   // P2: Route/API files
-  if (/\b(routes?|router|api|controllers?|handlers?|endpoints?)\//.test(p)) {
+  if (/\b(routes?|router|api|controllers?|handlers?|endpoints?|views?|pages?)\//.test(lowerPath)) {
     return 2;
   }
 
   // P3: Config files
   if (
-    basename === '.env.example' ||
-    basename === 'Dockerfile' ||
-    basename === 'Makefile' ||
-    basename === 'package.json' ||
-    basename === 'tsconfig.json' ||
-    basename === 'go.mod' ||
-    basename === 'Cargo.toml' ||
-    basename === 'pyproject.toml' ||
-    basename === 'docker-compose.yml' ||
-    basename === 'docker-compose.yaml' ||
+    CONFIG_BASENAMES.has(basename) ||
+    /^requirements(?:[-_].*)?\.txt$/.test(basename) ||
+    basename.startsWith('tsconfig.') ||
     /\.config\./.test(basename)
   ) {
     return 3;
   }
 
   // P4: Model/Domain files
-  if (/\b(models?|entities?|schemas?|types?|interfaces?|domain)\//.test(p)) {
+  if (/\b(models?|entities?|schemas?|types?|interfaces?|domain)\//.test(lowerPath)) {
     return 4;
   }
 
@@ -56,6 +86,10 @@ function truncateContentToFit(content: string, maxTokens: number): string {
   return kept.length > 0 ? kept.join('\n') : lines[0] || '';
 }
 
+const MIN_PARTIAL_REMAINING = 500;
+const PARTIAL_BUDGET_RATIO = 0.5;
+const TRUNCATION_MARKER = '\n// ... truncated ...';
+
 export function truncateSnippetsByPriority(
   snippets: ScanFileItem[],
   maxTokens: number,
@@ -65,22 +99,41 @@ export function truncateSnippetsByPriority(
   let cumulative = 0;
   const kept: ScanFileItem[] = [];
 
+  // 贪心跳过放不下的文件而不是直接终止，避免单个超大文件挤掉全部后续上下文
   for (const snippet of sorted) {
     const tokens = estimateTokens(snippet.content);
-    if (cumulative + tokens > maxTokens) {
-      if (kept.length === 0) {
-        // 首个文件超限时截断内容而非完整保留
-        const remaining = maxTokens - cumulative;
-        if (remaining > 0) {
-          const truncated = truncateContentToFit(snippet.content, remaining);
-          kept.push({ ...snippet, content: truncated });
-          cumulative += estimateTokens(truncated);
-        }
-      }
-      break;
+    if (cumulative + tokens <= maxTokens) {
+      kept.push(snippet);
+      cumulative += tokens;
+      continue;
     }
-    kept.push(snippet);
-    cumulative += tokens;
+
+    // 剩余预算充足时，保留高优先级超大文件的截断前缀，而不是完全丢弃
+    const remaining = maxTokens - cumulative;
+    if (remaining < MIN_PARTIAL_REMAINING) continue;
+
+    const allowance = Math.floor(remaining * PARTIAL_BUDGET_RATIO);
+    const truncated = truncateContentToFit(snippet.content, allowance);
+    if (!truncated.trim()) continue;
+
+    // 预算允许时附加截断标记，避免模型误以为文件内容已完整
+    const withMarker = truncated + TRUNCATION_MARKER;
+    const content =
+      estimateTokens(withMarker) <= remaining && withMarker.length <= snippet.content.length
+        ? withMarker
+        : truncated;
+    const used = estimateTokens(content);
+    if (used > 0 && used <= remaining) {
+      kept.push({ ...snippet, content });
+      cumulative += used;
+    }
+  }
+
+  // 所有文件都超限时，至少保留优先级最高文件的可用前缀
+  if (kept.length === 0 && sorted.length > 0) {
+    const truncated = truncateContentToFit(sorted[0].content, maxTokens);
+    kept.push({ ...sorted[0], content: truncated });
+    cumulative = estimateTokens(truncated);
   }
 
   return { snippets: kept, totalTokens: cumulative };

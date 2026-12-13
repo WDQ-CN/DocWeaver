@@ -1,56 +1,87 @@
 import path from 'path';
 import fs from 'fs-extra';
-import ora from 'ora';
-import { prepareContext } from '../core/pipeline';
-import { generateReadme } from '../core/generator';
-import { mergeUpdate } from '../core/merger';
-import { estimateTokens } from '../utils/token';
+import {
+  buildContextOptions,
+  loadProjectContext,
+  runGeneration,
+  printGenerationStats,
+} from './runner';
+import { mergeUpdate, hasDocWeaverBlocks, alignLineEndings } from '../core/merger';
+import { getDocweaverAltPath, getExcludedOutputPaths, resolveOutputTarget } from '../utils/output';
 
 export async function updateCommand(options: {
   force?: boolean;
   preview?: boolean;
+  dryRun?: boolean;
+  output?: string;
+  template?: string;
+  language?: string;
 }): Promise<void> {
+  const preview = Boolean(options.preview || options.dryRun);
   const cwd = process.cwd();
-  const readmePath = path.join(cwd, 'README.md');
+  const outputPath = options.output || 'README.md';
+  const { fullPath: readmePath, oldContent } = resolveOutputTarget(cwd, outputPath);
 
-  let oldContent = '';
-  if (fs.existsSync(readmePath)) {
-    oldContent = fs.readFileSync(readmePath, 'utf-8');
-  }
+  const contextOptions = buildContextOptions(options, oldContent);
+  contextOptions.excludePaths = getExcludedOutputPaths(cwd, outputPath);
+  const context = loadProjectContext(cwd, contextOptions);
+  const doc = await runGeneration(context);
+  const newContent = doc.content;
 
-  let context;
-  try {
-    ({ context } = prepareContext(cwd));
-  } catch (err) {
-    throw new Error(`扫描项目失败: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  const startTime = Date.now();
-  console.log('🤖 生成中...');
-  const spinner = ora('🧶 Weaving your docs...').start();
-  const newContent = await generateReadme(context);
-  spinner.succeed('文档生成完成');
-
-  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-
-  if (oldContent) {
-    const merged = options.force ? newContent : mergeUpdate(oldContent, newContent);
-
-    if (options.preview) {
-      console.log('\n--- 预览变更 ---\n');
-      console.log(merged);
+  if (!oldContent) {
+    if (preview) {
+      console.log('\n--- 预览 ---\n');
+      console.log(newContent);
+      printGenerationStats(doc);
       return;
     }
-
-    fs.writeFileSync(readmePath, merged, 'utf-8');
-    console.log('✨ README.md 已更新');
-  } else {
+    fs.ensureDirSync(path.dirname(readmePath));
     fs.writeFileSync(readmePath, newContent, 'utf-8');
-    console.log('✨ README.md 已生成');
+    console.log(`✨ ${outputPath} 已生成`);
+    printGenerationStats(doc);
+    return;
   }
 
-  console.log(
-    `📊 Token 消耗: Input ${context.totalTokens} / Output ~${estimateTokens(newContent)}`,
-  );
-  console.log(`⏱️  耗时: ${elapsed}s`);
+  // 手写 README 不含区块标记：默认不覆盖，避免丢失人工内容
+  if (!options.force && !hasDocWeaverBlocks(oldContent)) {
+    const altName = getDocweaverAltPath(outputPath);
+    const altContent = alignLineEndings(newContent, oldContent);
+    if (preview) {
+      console.log(
+        `\n--- 预览（${outputPath} 未包含 DocWeaver 标记，update 将输出到 ${altName}） ---\n`,
+      );
+      console.log(altContent);
+      printGenerationStats(doc);
+      return;
+    }
+    const altPath = path.join(cwd, altName);
+    fs.ensureDirSync(path.dirname(altPath));
+    fs.writeFileSync(altPath, altContent, 'utf-8');
+    console.log(`⚠️ ${outputPath} 未包含 DocWeaver 标记，为避免覆盖手写文档，已输出到 ${altName}`);
+    console.log(`   确认无误后手动替换，或使用 --force 直接覆盖 ${outputPath}`);
+    printGenerationStats(doc);
+    return;
+  }
+
+  const merged = options.force
+    ? alignLineEndings(newContent, oldContent)
+    : mergeUpdate(oldContent, newContent);
+
+  if (preview) {
+    console.log('\n--- 预览变更 ---\n');
+    console.log(merged);
+    printGenerationStats(doc);
+    return;
+  }
+
+  if (merged === oldContent) {
+    console.log(`✨ ${outputPath} 内容无变化，未写入文件`);
+    printGenerationStats(doc);
+    return;
+  }
+
+  fs.ensureDirSync(path.dirname(readmePath));
+  fs.writeFileSync(readmePath, merged, 'utf-8');
+  console.log(`✨ ${outputPath} 已更新`);
+  printGenerationStats(doc);
 }

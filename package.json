@@ -7,28 +7,43 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.cjs",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.cjs"
     }
   },
   "bin": {
     "docweaver": "./dist/index.js"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fewdsasas/DocWeaver.git"
+  },
+  "homepage": "https://github.com/fewdsasas/DocWeaver#readme",
+  "bugs": {
+    "url": "https://github.com/fewdsasas/DocWeaver/issues"
+  },
   "scripts": {
     "build": "tsup",
     "pretest": "npm run build",
     "test": "jest --no-coverage",
+    "pretest:coverage": "npm run build",
     "test:coverage": "jest --coverage",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/ tests/",
-    "format": "prettier --write src/ tests/",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/*.ts\"",
     "prepare": "husky"
   },
   "keywords": ["readme", "documentation", "ai", "cli", "code-documentation", "readme-generator"],
   "author": "WDQ_CN <3273162256@qq.com>",
   "license": "GPL-3.0-only",
   "type": "module",
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
   "devDependencies": {
     "@types/diff": "^7.0.2",
     "@types/fs-extra": "^11.0.4",

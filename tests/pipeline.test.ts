@@ -1,4 +1,4 @@
-import { ProjectContext, ScanFileItem } from '../src/types/context';
+import { ScanFileItem } from '../src/types/context';
 
 // 模拟所有依赖模块
 jest.mock('../src/core/scanner', () => ({
@@ -27,6 +27,7 @@ import { parseAllMetadata } from '../src/core/parser';
 import { redactContent } from '../src/security/redactor';
 import { estimateTokens } from '../src/utils/token';
 import { truncateSnippetsByPriority } from '../src/utils/truncate';
+import { TOKEN } from '../src/config';
 
 const mockScanProject = jest.mocked(scanProject);
 const mockParseAllMetadata = jest.mocked(parseAllMetadata);
@@ -43,8 +44,15 @@ const sampleFiles: ScanFileItem[] = [
 ];
 
 describe('prepareContext', () => {
+  const originalBudgetEnv = process.env.DOCWEAVER_MAX_TOKENS;
+  const originalFilesEnv = process.env.DOCWEAVER_MAX_FILES;
+  const originalTreeEnv = process.env.DOCWEAVER_MAX_TREE_LINES;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.DOCWEAVER_MAX_TOKENS;
+    delete process.env.DOCWEAVER_MAX_FILES;
+    delete process.env.DOCWEAVER_MAX_TREE_LINES;
 
     mockScanProject.mockReturnValue({ snippets: sampleFiles, tree: 'src/\n  index.ts\n  app.ts' });
     mockRedactContent.mockImplementation((content: string) => ({
@@ -61,6 +69,11 @@ describe('prepareContext', () => {
   });
 
   afterAll(() => {
+    if (originalBudgetEnv !== undefined) process.env.DOCWEAVER_MAX_TOKENS = originalBudgetEnv;
+    if (originalFilesEnv !== undefined) process.env.DOCWEAVER_MAX_FILES = originalFilesEnv;
+    if (originalTreeEnv !== undefined) {
+      process.env.DOCWEAVER_MAX_TREE_LINES = originalTreeEnv;
+    }
     consoleSpy.mockRestore();
   });
 
@@ -77,7 +90,82 @@ describe('prepareContext', () => {
 
   it('should call scanProject with the given cwd', () => {
     prepareContext('/my/project');
-    expect(mockScanProject).toHaveBeenCalledWith('/my/project');
+    expect(mockScanProject).toHaveBeenCalledWith('/my/project', {
+      excludePaths: undefined,
+      maxContentFiles: undefined,
+      maxTreeLines: undefined,
+    });
+  });
+
+  it('should forward excludePaths to scanProject', () => {
+    prepareContext('/test', { excludePaths: ['README.md', 'README.docweaver.md'] });
+    expect(mockScanProject).toHaveBeenCalledWith('/test', {
+      excludePaths: ['README.md', 'README.docweaver.md'],
+      maxContentFiles: undefined,
+      maxTreeLines: undefined,
+    });
+  });
+
+  it('should honor DOCWEAVER_MAX_FILES and explicit maxContentFiles', () => {
+    process.env.DOCWEAVER_MAX_FILES = '321';
+    prepareContext('/test');
+    expect(mockScanProject).toHaveBeenLastCalledWith('/test', {
+      excludePaths: undefined,
+      maxContentFiles: 321,
+      maxTreeLines: undefined,
+    });
+
+    prepareContext('/test', { maxContentFiles: 42 });
+    expect(mockScanProject).toHaveBeenLastCalledWith('/test', {
+      excludePaths: undefined,
+      maxContentFiles: 42,
+      maxTreeLines: undefined,
+    });
+  });
+
+  it('should honor DOCWEAVER_MAX_TREE_LINES and explicit maxTreeLines', () => {
+    process.env.DOCWEAVER_MAX_TREE_LINES = '77';
+    prepareContext('/test');
+    expect(mockScanProject).toHaveBeenLastCalledWith('/test', {
+      excludePaths: undefined,
+      maxContentFiles: undefined,
+      maxTreeLines: 77,
+    });
+
+    prepareContext('/test', { maxTreeLines: 9 });
+    expect(mockScanProject).toHaveBeenLastCalledWith('/test', {
+      excludePaths: undefined,
+      maxContentFiles: undefined,
+      maxTreeLines: 9,
+    });
+  });
+
+  it('should exclude license files from LLM snippets after metadata parsing', () => {
+    mockScanProject.mockReturnValue({
+      snippets: [
+        ...sampleFiles,
+        {
+          path: 'LICENSE',
+          content: 'MIT License\nPermission is hereby granted...',
+          language: 'text',
+        },
+        { path: 'LICENSE-MIT', content: 'MIT License', language: 'text' },
+        {
+          path: 'src/license.ts',
+          content: 'export const validateLicense = () => true;',
+          language: 'typescript',
+        },
+      ],
+      tree: 'LICENSE\nsrc/',
+    });
+
+    const { context } = prepareContext('/test');
+    const paths = context.snippets.map((f) => f.path);
+
+    expect(paths).not.toContain('LICENSE');
+    expect(paths).not.toContain('LICENSE-MIT');
+    expect(paths).toContain('src/license.ts');
+    expect(mockParseAllMetadata).toHaveBeenCalled();
   });
 
   it('should redact content for each file', () => {
@@ -143,6 +231,7 @@ describe('prepareContext', () => {
 
     expect(totalRedactions).toBe(3);
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('已脱敏 3 处'));
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('共脱敏 3 处'));
   });
 
   it('should use custom maxTokens when provided', () => {
@@ -168,6 +257,52 @@ describe('prepareContext', () => {
     expect(context.metadata.name).toBe('test-project');
   });
 
+  it('should localize fallback project name for English output', () => {
+    mockParseAllMetadata.mockReturnValue({ name: '待补充', version: '0.1.0' });
+
+    const { context } = prepareContext('/test', { extraMeta: { language: 'en' } });
+
+    expect(context.metadata.name).toBe('TBD');
+  });
+
+  it('should truncate an oversized directory tree', () => {
+    mockScanProject.mockReturnValue({
+      snippets: sampleFiles,
+      tree: 'x'.repeat(TOKEN.MAX_TREE_CHARS + 500),
+    });
+
+    const { context } = prepareContext('/test');
+
+    expect(context.tree.length).toBeLessThan(TOKEN.MAX_TREE_CHARS + 50);
+    expect(context.tree).toContain('目录树已截断');
+  });
+
+  it('should use an English truncation note for English output', () => {
+    mockScanProject.mockReturnValue({
+      snippets: sampleFiles,
+      tree: 'x'.repeat(TOKEN.MAX_TREE_CHARS + 500),
+    });
+
+    const { context } = prepareContext('/test', { extraMeta: { language: 'en' } });
+
+    expect(context.tree).toContain('directory tree truncated');
+    expect(context.tree).not.toContain('目录树已截断');
+  });
+
+  it('should cut an oversized directory tree at a line boundary', () => {
+    const line = '  src/very-long-directory-name/file.ts\n';
+    mockScanProject.mockReturnValue({
+      snippets: sampleFiles,
+      tree: line.repeat(Math.ceil(TOKEN.MAX_TREE_CHARS / line.length) + 10),
+    });
+
+    const { context } = prepareContext('/test');
+    const [lastLineBeforeNote] = context.tree.split('\n... (目录树已截断)');
+
+    expect(context.tree).toContain('目录树已截断');
+    expect(lastLineBeforeNote.endsWith('file.ts')).toBe(true);
+  });
+
   it('should use default TOKEN.BUDGET when maxTokens is not specified', () => {
     mockEstimateTokens.mockReturnValue(7000);
     mockTruncateSnippetsByPriority.mockReturnValue({
@@ -179,5 +314,41 @@ describe('prepareContext', () => {
 
     // 默认预算为 6000（来自 config.ts）
     expect(mockTruncateSnippetsByPriority).toHaveBeenCalledWith(expect.any(Array), 6000);
+  });
+
+  it('should honor DOCWEAVER_MAX_TOKENS when no explicit budget is given', () => {
+    const original = process.env.DOCWEAVER_MAX_TOKENS;
+    process.env.DOCWEAVER_MAX_TOKENS = '1234';
+    mockEstimateTokens.mockReturnValue(5000);
+    mockTruncateSnippetsByPriority.mockReturnValue({
+      snippets: sampleFiles,
+      totalTokens: 1200,
+    });
+
+    try {
+      prepareContext('/test');
+      expect(mockTruncateSnippetsByPriority).toHaveBeenCalledWith(expect.any(Array), 1234);
+    } finally {
+      if (original === undefined) delete process.env.DOCWEAVER_MAX_TOKENS;
+      else process.env.DOCWEAVER_MAX_TOKENS = original;
+    }
+  });
+
+  it('should ignore invalid DOCWEAVER_MAX_TOKENS values', () => {
+    const original = process.env.DOCWEAVER_MAX_TOKENS;
+    process.env.DOCWEAVER_MAX_TOKENS = 'not-a-number';
+    mockEstimateTokens.mockReturnValue(7000);
+    mockTruncateSnippetsByPriority.mockReturnValue({
+      snippets: sampleFiles,
+      totalTokens: 6000,
+    });
+
+    try {
+      prepareContext('/test');
+      expect(mockTruncateSnippetsByPriority).toHaveBeenCalledWith(expect.any(Array), 6000);
+    } finally {
+      if (original === undefined) delete process.env.DOCWEAVER_MAX_TOKENS;
+      else process.env.DOCWEAVER_MAX_TOKENS = original;
+    }
   });
 });
